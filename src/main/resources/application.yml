@@ -1,0 +1,32 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://postgres:5432/postgres}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:password}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:redis}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+gtfs:
+  static:
+    path: ${GTFS_STATIC_PATH:data/gtfs_static/transmilenio}
+
+schedule:
+  timezone: ${SCHEDULE_TIMEZONE:America/Bogota}
+  reference:
+    date: ${SCHEDULE_REFERENCE_DATE:}
+    time: ${SCHEDULE_REFERENCE_TIME:}
+  window:
+    minutes: ${SCHEDULE_WINDOW_MINUTES:2}

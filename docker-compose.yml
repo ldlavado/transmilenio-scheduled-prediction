@@ -1,0 +1,176 @@
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.0
+    container_name: transmilenio-delay-prediction-zookeeper-1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKeeper_TICK_TIME: 2000
+      ZOOKEEPER_SERVER_ID: 1
+      ZOOKEEPER_DATA_DIR: /var/lib/zookeeper/data
+      ZOOKEEPER_LOG_DIR: /var/lib/zookeeper/data
+    ports:
+      - "2181:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+    healthcheck:
+      test: ["CMD", "sh", "-c", "zookeeper-shell zookeeper:2181 ls / | grep zookeeper"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - transit-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.3.0
+    container_name: transmilenio-delay-prediction-kafka-1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "29092:29092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    networks:
+      - transit-network
+
+  postgres:
+    image: postgres:15
+    container_name: transmilenio-delay-prediction-postgres-1
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - transit-network
+
+  redis:
+    image: redis:7
+    container_name: transmilenio-delay-prediction-redis-1
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - transit-network
+
+  app:
+    build: .
+    container_name: transmilenio-delay-prediction-app-1
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_DATA_REDIS_HOST=redis
+      - SPRING_DATA_REDIS_PORT=6379
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/postgres
+      - SPRING_DATASOURCE_USERNAME=postgres
+      - SPRING_DATASOURCE_PASSWORD=password
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - GTFS_STATIC_PATH=data/gtfs_static/transmilenio
+      - SCHEDULE_TIMEZONE=America/Bogota
+      - SCHEDULE_REFERENCE_DATE=2025-10-28
+      - SCHEDULE_REFERENCE_TIME=07:00
+      - SCHEDULE_WINDOW_MINUTES=2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      ml-service:
+        condition: service_started
+    networks:
+      - transit-network
+    volumes:
+      - ./data/gtfs_static/transmilenio:/app/data/gtfs_static/transmilenio:ro
+
+  ml-service:
+    build: ./ml-service
+    container_name: transmilenio-delay-prediction-ml-service-1
+    ports:
+      - "8000:8000"
+    volumes:
+      - ml_models:/app/models
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - SIMULATED_DELAY_STD_SECONDS=120
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - transit-network
+  
+  train-model:
+    build: ./ml-service
+    container_name: transmilenio-delay-prediction-train-model-1
+    command: python -m src.models.train_model
+    volumes:
+      - ml_models:/app/models
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - transit-network
+
+  test:
+    build: ./ml-service
+    command: ["pytest"]
+    environment:
+      - REDIS_HOST=redis
+    depends_on:
+      - redis
+    networks:
+      - transit-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  zookeeper_data:
+  kafka_data:
+  ml_models:
+
+networks:
+  transit-network:
+    driver: bridge
